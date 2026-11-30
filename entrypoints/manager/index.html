@@ -57,7 +57,7 @@
         padding: 3.0rem .6rem 0;
         overflow-x: hidden;
       }
-      body > footer { margin: 10rem 0 0; font-size: 90%; }
+      body > footer { margin: 4rem 0 2rem; font-size: 90%; }
       p { margin: .6em 0; }
 
       a[href]{ text-decoration: underline solid 1.5px var(--cmed); text-underline-position: under; }
@@ -227,17 +227,29 @@
         padding: 2em;
       }
       
-      .bmc-btn {
-        display: block;
-        text-align: center;
-        padding: 1em 0;
+      .stats {
+        margin: -.25rem 0 1rem;
         color: var(--cdark);
-        text-decoration: none;
+        font-size: 90%;
       }
+
+      body > footer {
+        padding-top: 1em;
+        border-top: 1px solid var(--cmed);
+        text-align: center;
+        color: var(--cdark);
+      }
+
+      body > footer p { margin: .3em 0; }
+
+      body > footer a { color: var(--cdark); }
+
+      body > footer a:hover { color: var(--clink); }
     </style>
   </head>
   <body>
     <h1>🥟 Tabs</h1>
+    <p id="stats" class="stats"></p>
     
     <nav aria-label="Tab management actions">
       <button id="timelineBtn" type="button" class="view-toggle active">Timeline</button>
@@ -250,7 +262,16 @@
     
     <main id="container" role="main" aria-live="polite"></main>
     
-    <a href="https://www.buymeacoffee.com/eastsun5566" target="_blank" rel="noopener noreferrer" class="bmc-btn">☕ Buy me a coffee</a>
+    <footer>
+      <p><strong>TabDump</strong> <span id="version"></span> · <span id="description"></span></p>
+      <p>
+        <!-- href = manifest homepage_url + data-repo-path, filled in by main.ts -->
+        <a data-repo-path="" target="_blank" rel="noopener noreferrer">GitHub</a> ·
+        <a data-repo-path="/issues/new" target="_blank" rel="noopener noreferrer">Report an issue</a> ·
+        <a data-repo-path="/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy</a> ·
+        <a href="https://www.buymeacoffee.com/eastsun5566" target="_blank" rel="noopener noreferrer">☕ Buy me a coffee</a>
+      </p>
+    </footer>
 
     <script type="module" src="./main.ts"></script>
   </body>

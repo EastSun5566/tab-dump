@@ -202,6 +202,32 @@ function nextPaint(): Promise<void> {
   });
 }
 
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+function renderStats() {
+  const stats = document.getElementById('stats');
+  if (!stats) return;
+  const tabCount = groups.reduce((sum, g) => sum + g.tabs.length, 0);
+  stats.textContent = groups.length > 0
+    ? `${plural(tabCount, 'tab')} in ${plural(groups.length, 'group')}`
+    : '';
+}
+
+function renderFooter() {
+  const { version, description, homepage_url: homepage } = browser.runtime.getManifest();
+  const versionEl = document.getElementById('version');
+  const descriptionEl = document.getElementById('description');
+  if (versionEl) versionEl.textContent = `v${version}`;
+  if (descriptionEl) descriptionEl.textContent = description ?? '';
+
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a[data-repo-path]')) {
+    if (homepage) link.href = homepage + (link.dataset.repoPath ?? '');
+    else link.hidden = true;
+  }
+}
+
 let renderedView: ViewMode | undefined;
 let renderId = 0;
 
@@ -209,6 +235,7 @@ async function render() {
   const container = document.getElementById('container');
   if (!container) return;
   const id = ++renderId;
+  renderStats();
 
   if (groups.length === 0) {
     container.replaceChildren(el('p', { className: 'empty' }, 'No tabs saved yet.'));
@@ -292,6 +319,8 @@ document.getElementById('importBtn')?.addEventListener('click', () => {
   document.getElementById('fileInput')?.click();
 });
 document.getElementById('fileInput')?.addEventListener('change', importData);
+
+renderFooter();
 
 loadGroups()
   .then((loaded) => { groups = loaded; })
