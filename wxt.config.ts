@@ -5,6 +5,8 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: "TabDump",
     description: "Dump all your tabs that you'll never read again",
+    // Shown on the browser's extension page and used for the manager footer links
+    homepage_url: "https://github.com/EastSun5566/tab-dump",
     permissions: [
       "tabs",
       "storage",
