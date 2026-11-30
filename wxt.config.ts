@@ -22,7 +22,6 @@ export default defineConfig({
       gecko: {
         id: "tabdump@eastsun.me",
         strict_min_version: "109.0",
-        // @ts-expect-error
         data_collection_permissions: {
           required: ["none"],
         },
