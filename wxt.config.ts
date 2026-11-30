@@ -1,11 +1,17 @@
 import { defineConfig } from "wxt";
 
 export default defineConfig({
-  manifest: {
+  // `version` comes from package.json
+  manifest: ({ browser }) => ({
     name: "TabDump",
-    version: "0.0.2",
     description: "Dump all your tabs that you'll never read again",
-    permissions: ["tabs", "storage", "unlimitedStorage"],
+    permissions: [
+      "tabs",
+      "storage",
+      "unlimitedStorage",
+      // Chromium only: favicons from the browser's local cache (`/_favicon/`)
+      ...(browser === "firefox" || browser === "safari" ? [] : ["favicon"]),
+    ],
     icons: {
       16: "/icons/icon16.png",
       48: "/icons/icon48.png",
@@ -27,5 +33,5 @@ export default defineConfig({
         },
       },
     },
-  },
+  }),
 });

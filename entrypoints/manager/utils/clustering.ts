@@ -4,8 +4,6 @@ export interface TabItem {
   id: string;
   title: string;
   url: string;
-  groupId: number;
-  tabIndex: number;
 }
 
 const DOMAIN_STOP_WORDS = [
@@ -36,51 +34,47 @@ function cleanTitle(title: string, url: string): string {
 }
 
 /**
- * Hierarchical Clustering using Single-linkage
+ * Single-linkage clustering cut at `threshold`.
+ *
+ * Repeatedly merging any two clusters that have a pair above the threshold
+ * ends in the connected components of the "similarity >= threshold" graph, so
+ * union-find gets the same result in one O(n²) pass, skipping pairs that are
+ * already connected and never holding an n×n matrix.
+ * Components are ordered by their smallest index, members ascending.
  */
-function hierarchicalCluster(
-  similarities: number[][],
-  threshold: number
+function singleLinkageClusters(
+  n: number,
+  isLinked: (i: number, j: number) => boolean
 ): number[][] {
-  const n = similarities.length;
-  const clusters: Set<number>[] = Array.from(
-    { length: n },
-    (_, i) => new Set([i])
-  );
-  
-  let merged = true;
-  while (merged) {
-    merged = false;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      const grandparent = parent[parent[x]!]!;
+      parent[x] = grandparent; // path halving
+      x = grandparent;
+    }
+    return x;
+  };
 
-    for (const [i, ci] of clusters.entries()) {
-      if (ci.size === 0) continue;
-
-      for (const cj of clusters.slice(i + 1)) {
-        if (cj.size === 0) continue;
-
-        // calculate max similarity between clusters (single-linkage)
-        let maxSim = 0;
-        for (const a of ci) {
-          for (const b of cj) {
-            maxSim = Math.max(maxSim, similarities[a]?.[b] ?? 0);
-          }
-        }
-
-        // combine clusters if similarity exceeds threshold
-        if (maxSim >= threshold) {
-          for (const idx of cj) {
-            ci.add(idx);
-          }
-          cj.clear();
-          merged = true;
-        }
-      }
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const ri = find(i);
+      const rj = find(j);
+      if (ri === rj || !isLinked(i, j)) continue;
+      // Keep the smallest index as root
+      if (ri < rj) parent[rj] = ri;
+      else parent[ri] = rj;
     }
   }
 
-  return clusters
-    .filter(c => c.size > 0)
-    .map(c => Array.from(c).sort((a, b) => a - b));
+  const components = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    const members = components.get(root);
+    if (members) members.push(i);
+    else components.set(root, [i]);
+  }
+  return [...components.values()];
 }
 
 function nameCluster(
@@ -141,24 +135,14 @@ export function clusterTabs(
   // 2. Build TF-IDF model
   const tfidf = new MiniTfIdf(docs, DOMAIN_STOP_WORDS);
 
-  // 3. Calculate similarity matrix
+  // 3. Cluster tabs whose similarity reaches the threshold
   const ids = tabs.map(t => t.id);
-  const n = ids.length;
-  const similarities: number[][] = ids.map(() => Array<number>(n).fill(0));
+  const clusterIndices = singleLinkageClusters(
+    ids.length,
+    (i, j) => tfidf.similarity(ids[i]!, ids[j]!) >= threshold
+  );
 
-  for (const [i, row] of similarities.entries()) {
-    row[i] = 1;
-    for (let j = i + 1; j < n; j++) {
-      const sim = tfidf.similarity(ids[i]!, ids[j]!);
-      row[j] = sim;
-      similarities[j]![i] = sim;
-    }
-  }
-
-  // 4. Hierarchical clustering
-  const clusterIndices = hierarchicalCluster(similarities, threshold);
-  
-  // 5. Name each cluster and collect results
+  // 4. Name each cluster and collect results
   const result = new Map<string, TabItem[]>();
   const singletons: TabItem[] = [];
 
@@ -182,12 +166,12 @@ export function clusterTabs(
     result.set(finalName, clusterTabs);
   }
 
-  // 6. Handle single tabs
+  // 5. Handle single tabs
   if (singletons.length > 0) {
     result.set('Other', singletons);
   }
 
-  // 7. Sort by size
+  // 6. Sort by size
   return new Map(
     [...result.entries()].sort((a, b) => b[1].length - a[1].length)
   );
