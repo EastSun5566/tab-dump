@@ -14,7 +14,8 @@
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "wxt": "^0.20.13"
+    "typescript": "^7.0.2",
+    "web-ext": "^10.8.0",
+    "wxt": "^0.21.5"
   }
 }

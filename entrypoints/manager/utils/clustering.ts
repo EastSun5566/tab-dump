@@ -51,50 +51,48 @@ function hierarchicalCluster(
   let merged = true;
   while (merged) {
     merged = false;
-    
-    for (let i = 0; i < clusters.length; i++) {
-      if (clusters[i].size === 0) continue;
-      
-      for (let j = i + 1; j < clusters.length; j++) {
-        if (clusters[j].size === 0) continue;
-        
+
+    for (const [i, ci] of clusters.entries()) {
+      if (ci.size === 0) continue;
+
+      for (const cj of clusters.slice(i + 1)) {
+        if (cj.size === 0) continue;
+
         // calculate max similarity between clusters (single-linkage)
         let maxSim = 0;
-        for (const a of clusters[i]) {
-          for (const b of clusters[j]) {
-            maxSim = Math.max(maxSim, similarities[a][b]);
+        for (const a of ci) {
+          for (const b of cj) {
+            maxSim = Math.max(maxSim, similarities[a]?.[b] ?? 0);
           }
         }
-        
+
         // combine clusters if similarity exceeds threshold
         if (maxSim >= threshold) {
-          for (const idx of clusters[j]) {
-            clusters[i].add(idx);
+          for (const idx of cj) {
+            ci.add(idx);
           }
-          clusters[j].clear();
+          cj.clear();
           merged = true;
         }
       }
     }
   }
-  
+
   return clusters
     .filter(c => c.size > 0)
     .map(c => Array.from(c).sort((a, b) => a - b));
 }
 
 function nameCluster(
-  clusterIndices: number[],
-  tabs: TabItem[],
+  clusterTabs: TabItem[],
   tfidf: MiniTfIdf
 ): string {
-  if (clusterIndices.length === 0) return 'Empty';
+  if (clusterTabs.length === 0) return 'Empty';
   
   // Collect top terms from all tabs in the cluster
   const termScores = new Map<string, number>();
-  for (const idx of clusterIndices) {
-    const tabId = tabs[idx].id;
-    const topTerms = tfidf.topTerms(tabId, 5);
+  for (const tab of clusterTabs) {
+    const topTerms = tfidf.topTerms(tab.id, 5);
     
     for (const [term, score] of topTerms) {
       termScores.set(term, (termScores.get(term) || 0) + score);
@@ -102,13 +100,16 @@ function nameCluster(
   }
   
   // Find the term with the highest total score
-  if (termScores.size === 0) return 'Misc';
-  
-  const sorted = Array.from(termScores.entries())
-    .sort((a, b) => b[1] - a[1]);
-  
-  const bestTerm = sorted[0][0];
-  return capitalize(bestTerm);
+  let bestTerm: string | undefined;
+  let bestScore = -Infinity;
+  for (const [term, score] of termScores) {
+    if (score > bestScore) {
+      bestTerm = term;
+      bestScore = score;
+    }
+  }
+
+  return bestTerm ? capitalize(bestTerm) : 'Misc';
 }
 
 function capitalize(str: string): string {
@@ -143,16 +144,14 @@ export function clusterTabs(
   // 3. Calculate similarity matrix
   const ids = tabs.map(t => t.id);
   const n = ids.length;
-  const similarities: number[][] = Array(n)
-    .fill(0)
-    .map(() => Array(n).fill(0));
-  
-  for (let i = 0; i < n; i++) {
-    similarities[i][i] = 1;
+  const similarities: number[][] = ids.map(() => Array<number>(n).fill(0));
+
+  for (const [i, row] of similarities.entries()) {
+    row[i] = 1;
     for (let j = i + 1; j < n; j++) {
-      const sim = tfidf.similarity(ids[i], ids[j]);
-      similarities[i][j] = sim;
-      similarities[j][i] = sim;
+      const sim = tfidf.similarity(ids[i]!, ids[j]!);
+      row[j] = sim;
+      similarities[j]![i] = sim;
     }
   }
 
@@ -166,14 +165,12 @@ export function clusterTabs(
   for (const indices of clusterIndices) {
     if (indices.length < minClusterSize) {
       // Clusters that are too small go to "Other"
-      for (const idx of indices) {
-        singletons.push(tabs[idx]);
-      }
+      singletons.push(...indices.map(idx => tabs[idx]!));
       continue;
     }
 
-    const clusterTabs = indices.map(idx => tabs[idx]);
-    const name = nameCluster(indices, tabs, tfidf);
+    const clusterTabs = indices.map(idx => tabs[idx]!);
+    const name = nameCluster(clusterTabs, tfidf);
     
     // Handle naming conflicts
     let finalName = name;

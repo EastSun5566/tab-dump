@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser';
-import { clusterTabs, TabItem } from './utils/clustering';
+import { clusterTabs, type TabItem } from './utils/clustering';
 
 interface Tab {
   title?: string;
@@ -59,8 +59,7 @@ function groupTabsByClustering(groups: TabGroup[]): Map<string, TabWithMeta[]> {
   const allTabs: TabItem[] = [];
   
   for (const group of groups) {
-    for (let i = 0; i < group.tabs.length; i++) {
-      const tab = group.tabs[i];
+    for (const [i, tab] of group.tabs.entries()) {
       allTabs.push({
         id: `${group.id}-${i}`,
         title: tab.title || '',
@@ -78,8 +77,7 @@ function groupTabsByClustering(groups: TabGroup[]): Map<string, TabWithMeta[]> {
   
   const tabLookup = new Map<string, TabWithMeta>();
   for (const group of groups) {
-    for (let i = 0; i < group.tabs.length; i++) {
-      const tab = group.tabs[i];
+    for (const [i, tab] of group.tabs.entries()) {
       const key = `${group.id}-${i}`;
       tabLookup.set(key, {
         ...tab,
@@ -311,17 +309,7 @@ async function deleteTabs(tabsToDelete: TabWithMeta[]) {
   );
   
   for (const group of groups) {
-    const indicesToRemove: number[] = [];
-    for (let i = 0; i < group.tabs.length; i++) {
-      if (toDelete.has(`${group.id}-${i}`)) {
-        indicesToRemove.push(i);
-      }
-    }
-    
-    // Remove from the end to avoid index shifting
-    for (let i = indicesToRemove.length - 1; i >= 0; i--) {
-      group.tabs.splice(indicesToRemove[i], 1);
-    }
+    group.tabs = group.tabs.filter((_, i) => !toDelete.has(`${group.id}-${i}`));
   }
 
   await saveTabGroups(groups);
