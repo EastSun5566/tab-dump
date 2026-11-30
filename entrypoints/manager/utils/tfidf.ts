@@ -1,3 +1,5 @@
+import { splitWords } from "./tokenize";
+
 type DocumentVector = Map<string, number>;
 
 const STOP_WORDS = new Set([
@@ -7,6 +9,12 @@ const STOP_WORDS = new Set([
   "as", "of", "at", "by", "for", "with", "to", "from", "in",
   "out", "on", "off", "this", "that", "what", "which", "who",
   "when", "where",
+  // Chinese function words common in titles (Traditional / Simplified).
+  // Single characters are already dropped by the length filter.
+  "如何", "什麼", "什么", "怎麼", "怎么", "為什麼", "为什么",
+  "一個", "一个", "這個", "这个", "那個", "那个", "我們", "我们",
+  "你們", "你们", "他們", "他们", "可以", "沒有", "没有", "就是",
+  "還是", "还是", "以及", "或是", "關於", "关于",
 ]);
 
 export class MiniTfIdf {
@@ -28,7 +36,7 @@ export class MiniTfIdf {
   }
 
   private tokenize(text: string): string[] {
-    return (text.match(/[\p{L}\p{N}]+/gu) || [])
+    return splitWords(text)
       .map((w) => w.toLowerCase())
       .filter((w) => w.length > 1 || ["i", "a"].includes(w))
       .filter((w) => !/^\d+$/.test(w));

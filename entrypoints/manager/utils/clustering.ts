@@ -83,23 +83,28 @@ function nameCluster(
 ): string {
   if (clusterTabs.length === 0) return 'Empty';
   
-  // Collect top terms from all tabs in the cluster
-  const termScores = new Map<string, number>();
+  // Prefer the term shared by the most tabs, then the highest total weight.
+  // Ranking by weight alone lets a rare term from one tab name the whole
+  // cluster, e.g. CJK bigram fragments like 行必 from 自由行必買.
+  const termStats = new Map<string, { tabs: number; score: number }>();
   for (const tab of clusterTabs) {
-    const topTerms = tfidf.topTerms(tab.id, 5);
-    
-    for (const [term, score] of topTerms) {
-      termScores.set(term, (termScores.get(term) || 0) + score);
+    for (const [term, score] of tfidf.topTerms(tab.id, Infinity)) {
+      const stats = termStats.get(term);
+      if (stats) {
+        stats.tabs++;
+        stats.score += score;
+      } else {
+        termStats.set(term, { tabs: 1, score });
+      }
     }
   }
-  
-  // Find the term with the highest total score
+
   let bestTerm: string | undefined;
-  let bestScore = -Infinity;
-  for (const [term, score] of termScores) {
-    if (score > bestScore) {
+  let best = { tabs: 0, score: -Infinity };
+  for (const [term, stats] of termStats) {
+    if (stats.tabs > best.tabs || (stats.tabs === best.tabs && stats.score > best.score)) {
       bestTerm = term;
-      bestScore = score;
+      best = stats;
     }
   }
 
