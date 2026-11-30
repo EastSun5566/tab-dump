@@ -15,6 +15,7 @@ export class MiniTfIdf {
   private K1 = 2.0;
   private b = 0.75;
   private cache?: Map<string, DocumentVector>;
+  private norms = new Map<string, number>();
 
   constructor(
     docs: Record<string, string> = {},
@@ -24,13 +25,6 @@ export class MiniTfIdf {
     this.stopWords = stopWords.length > 0
       ? new Set([...STOP_WORDS, ...stopWords])
       : STOP_WORDS;
-  }
-
-  add(id: string, text: string): boolean {
-    if (this.docs.has(id)) return false;
-    this.docs.set(id, text);
-    this.cache = undefined;
-    return true;
   }
 
   private tokenize(text: string): string[] {
@@ -86,6 +80,9 @@ export class MiniTfIdf {
       }
 
       vectors.set(id, vector);
+      let normSquared = 0;
+      for (const w of vector.values()) normSquared += w * w;
+      this.norms.set(id, Math.sqrt(normSquared));
     }
 
     this.cache = vectors;
@@ -101,56 +98,21 @@ export class MiniTfIdf {
       .slice(0, n);
   }
 
-  search(query: string, n = 10): [string, number][] {
-    if (!query?.trim()) return [];
-
-    const queryTerms = this.tokenize(query)
-      .filter((t) => !this.stopWords.has(t));
-    
-    if (queryTerms.length === 0) return [];
-
-    const vectors = this.getVectors();
-    const scores: [string, number][] = [];
-
-    for (const [id, vector] of vectors) {
-      let score = 0;
-      for (const term of queryTerms) {
-        score += vector.get(term) || 0;
-      }
-      if (score > 0) {
-        scores.push([id, score]);
-      }
-    }
-
-    return scores
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, n);
-  }
-
+  /** Cosine similarity; norms are precomputed and only shared terms are visited. */
   similarity(id1: string, id2: string): number {
     const vectors = this.getVectors();
     const v1 = vectors.get(id1);
     const v2 = vectors.get(id2);
     if (!v1 || !v2) return 0;
 
-    const allTerms = new Set([...v1.keys(), ...v2.keys()]);
+    const [small, large] = v1.size <= v2.size ? [v1, v2] : [v2, v1];
     let dotProduct = 0;
-    let magSquared1 = 0;
-    let magSquared2 = 0;
-
-    for (const term of allTerms) {
-      const w1 = v1.get(term) || 0;
-      const w2 = v2.get(term) || 0;
-      dotProduct += w1 * w2;
-      magSquared1 += w1 * w1;
-      magSquared2 += w2 * w2;
+    for (const [term, w] of small) {
+      const other = large.get(term);
+      if (other !== undefined) dotProduct += w * other;
     }
 
-    const magnitudeProduct = Math.sqrt(magSquared1 * magSquared2);
+    const magnitudeProduct = (this.norms.get(id1) ?? 0) * (this.norms.get(id2) ?? 0);
     return magnitudeProduct > 0 ? dotProduct / magnitudeProduct : 0;
-  }
-
-  ids(): string[] {
-    return Array.from(this.docs.keys());
   }
 }

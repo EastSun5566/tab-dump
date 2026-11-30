@@ -1,267 +1,229 @@
 import { browser } from 'wxt/browser';
-import { clusterTabs, type TabItem } from './utils/clustering';
-
-interface Tab {
-  title?: string;
-  url?: string;
-  favIconUrl?: string;
-}
-
-interface TabGroup {
-  id: number;
-  date: string;
-  tabs: Tab[];
-}
-
-interface TabWithMeta extends Tab {
-  groupId: number;
-  tabIndex: number;
-}
+import { clusterTabs } from './utils/clustering';
+import {
+  loadGroups,
+  normalizeGroups,
+  STORAGE_KEY,
+  updateGroups,
+  withFreshIds,
+  type SavedTab,
+  type TabGroup,
+} from '@/utils/storage';
 
 type ViewMode = 'timeline' | 'grouped';
 let currentView: ViewMode = 'timeline';
 
+/** In-memory copy of storage, kept fresh by storage.onChanged. */
+let groups: TabGroup[] = [];
+
 const FALLBACK_ICON = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="%23ccc"/></svg>';
 
+/** Chromium serves favicons from its local cache when we hold the `favicon` permission. */
+const HAS_FAVICON_API = browser.runtime.getManifest().permissions?.includes('favicon') ?? false;
 
-let cachedGroups: TabGroup[] | null = null;
-
-async function getTabGroups(forceRefresh = false): Promise<TabGroup[]> {
-  if (!forceRefresh && cachedGroups) {
-    return cachedGroups;
-  }
-  
-  try {
-    const result = await browser.storage.local.get({ tabGroups: [] });
-    const groups = (result as { tabGroups: TabGroup[] }).tabGroups;
-    cachedGroups = groups;
-    return groups;
-  } catch (error) {
-    console.error('Failed to load tab groups:', error);
-    return [];
-  }
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> = {},
+  ...children: (Node | string)[]
+): HTMLElementTagNameMap[K] {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
 }
 
-async function saveTabGroups(groups: TabGroup[]) {
+async function mutate(update: (groups: TabGroup[]) => TabGroup[]) {
   try {
-    const cleaned = groups.filter(g => g.tabs.length > 0);
-    await browser.storage.local.set({ tabGroups: cleaned });
-    cachedGroups = cleaned;
+    // Rendering happens in the storage.onChanged listener
+    await updateGroups(update);
   } catch (error) {
     console.error('Failed to save tab groups:', error);
     alert('Failed to save changes. Please try again.');
   }
 }
 
+function removeTabs(ids: Set<string>) {
+  return mutate((gs) =>
+    gs.map((g) => ({ ...g, tabs: g.tabs.filter((t) => !ids.has(t.id)) })),
+  );
+}
 
-function groupTabsByClustering(groups: TabGroup[]): Map<string, TabWithMeta[]> {
-  // Flatten all tabs
-  const allTabs: TabItem[] = [];
-  
-  for (const group of groups) {
-    for (const [i, tab] of group.tabs.entries()) {
-      allTabs.push({
-        id: `${group.id}-${i}`,
-        title: tab.title || '',
-        url: tab.url || '',
-        groupId: group.id,
-        tabIndex: i
-      });
+function deleteGroup(id: number) {
+  return mutate((gs) => gs.filter((g) => g.id !== id));
+}
+
+/**
+ * Reopens tabs and removes the ones that opened. A tab that fails (e.g. an
+ * `about:` page in Firefox) stays saved instead of aborting the rest.
+ */
+async function restoreTabs(tabs: SavedTab[]) {
+  const done = new Set<string>();
+  let failed = 0;
+
+  for (const tab of tabs) {
+    if (!tab.url) {
+      done.add(tab.id);
+      continue;
+    }
+    try {
+      await browser.tabs.create({ url: tab.url, active: false });
+      done.add(tab.id);
+    } catch (error) {
+      console.warn(`Failed to restore ${tab.url}:`, error);
+      failed++;
     }
   }
 
-  const clusters = clusterTabs(allTabs, {
-    threshold: 0.15,
-    minClusterSize: 2
-  });
-  
-  const tabLookup = new Map<string, TabWithMeta>();
-  for (const group of groups) {
-    for (const [i, tab] of group.tabs.entries()) {
-      const key = `${group.id}-${i}`;
-      tabLookup.set(key, {
-        ...tab,
-        groupId: group.id,
-        tabIndex: i
-      });
-    }
+  await removeTabs(done);
+  if (failed > 0) {
+    alert(`${failed} tab(s) couldn't be reopened by the browser and were kept in the list.`);
   }
-  
-  const result = new Map<string, TabWithMeta[]>();
+}
+
+function groupTabsByClustering(groups: TabGroup[]): Map<string, SavedTab[]> {
+  const allTabs = groups.flatMap((g) => g.tabs);
+  const byId = new Map(allTabs.map((t) => [t.id, t]));
+
+  const clusters = clusterTabs(
+    allTabs.map((t) => ({ id: t.id, title: t.title ?? '', url: t.url ?? '' })),
+    { threshold: 0.15, minClusterSize: 2 },
+  );
+
+  const result = new Map<string, SavedTab[]>();
   for (const [name, items] of clusters) {
-    const tabs: TabWithMeta[] = items
-      .map(item => tabLookup.get(item.id))
-      .filter((tab): tab is TabWithMeta => tab !== undefined);
-    
-    if (tabs.length > 0) {
-      result.set(name, tabs);
-    }
+    const tabs = items.flatMap((item) => byId.get(item.id) ?? []);
+    if (tabs.length > 0) result.set(name, tabs);
   }
-  
   return result;
 }
 
-
-function getFaviconUrl(tab: Tab): string {
-  if (tab.favIconUrl && !tab.favIconUrl.startsWith('chrome://')) {
+function getFaviconUrl(tab: SavedTab): string {
+  if (HAS_FAVICON_API && tab.url) {
+    const url = new URL('/_favicon/', location.origin);
+    url.searchParams.set('pageUrl', tab.url);
+    url.searchParams.set('size', '32');
+    return url.href;
+  }
+  // Never resolve through a third-party favicon service
+  if (tab.favIconUrl && /^(https?|data):/.test(tab.favIconUrl)) {
     return tab.favIconUrl;
   }
-  if (!tab.url) return FALLBACK_ICON;
-  
-  try {
-    const domain = new URL(tab.url).hostname;
-    return `https://www.google.com/s2/favicons?sz=32&domain=${domain}`;
-  } catch {
-    return FALLBACK_ICON;
-  }
+  return FALLBACK_ICON;
 }
 
-function createTabElement(tab: Tab, onDelete?: () => void): HTMLLIElement {
-  const li = document.createElement('li');
-  
-  const img = document.createElement('img');
-  img.src = getFaviconUrl(tab);
-  img.alt = '';
-  img.role = 'presentation';
-  img.onerror = () => { img.src = FALLBACK_ICON; };
-  
-  const a = document.createElement('a');
-  a.href = tab.url || '#';
-  a.textContent = tab.title || 'Untitled';
+function createTabElement(tab: SavedTab): HTMLLIElement {
+  const img = el('img', { src: getFaviconUrl(tab), alt: '' });
+  img.addEventListener('error', () => { img.src = FALLBACK_ICON; }, { once: true });
+
+  const a = el('a', { href: tab.url || '#' }, tab.title || 'Untitled');
   a.addEventListener('click', (e) => {
     e.preventDefault();
     if (tab.url) {
       window.open(tab.url, '_blank', 'noopener,noreferrer');
     }
   });
-  
-  if (onDelete) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.ariaLabel = 'Delete tab';
-    btn.textContent = '✕';
-    btn.addEventListener('click', onDelete);
-    li.append(img, a, btn);
-  } else {
-    li.append(img, a);
-  }
-  
-  return li;
+
+  const btn = el('button', { type: 'button' }, '✕');
+  btn.setAttribute('aria-label', 'Delete tab');
+  btn.addEventListener('click', () => removeTabs(new Set([tab.id])));
+
+  return el('li', {}, img, a, btn);
 }
 
-async function renderTimeline() {
-  const container = document.getElementById('container');
-  if (!container) return;
-  
-  container.innerHTML = '';
-  const groups = await getTabGroups();
-  
-  if (groups.length === 0) {
-    container.innerHTML = '<p class="empty">No tabs saved yet.</p>';
-    return;
-  }
-
-  for (const group of groups) {
-    const details = document.createElement('details');
-    details.open = true;
-
-    const summary = document.createElement('summary');
-    summary.innerHTML = `
-      <span class="title-text">${group.date} (${group.tabs.length})</span>
-      <button type="button" class="restore-all-btn">Restore All</button>
-      <button type="button" class="delete-group-btn">Delete</button>
-    `;
-
-    summary.querySelector('.restore-all-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      restoreGroup(group.id);
-    });
-
-    summary.querySelector('.delete-group-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (confirm(`Delete group from ${group.date}?`)) {
-        deleteGroup(group.id);
-      }
-    });
-
-    details.appendChild(summary);
-
-    const ul = document.createElement('ul');
-    ul.setAttribute('role', 'list');
-    
-    group.tabs.forEach((tab, index) => {
-      const li = createTabElement(tab, () => deleteTab(group.id, index));
-      ul.appendChild(li);
-    });
-
-    details.appendChild(ul);
-    container.appendChild(details);
-  }
-}
-
-async function renderGrouped() {
-  const container = document.getElementById('container');
-  if (!container) return;
-  
-  container.innerHTML = '<p class="loading">Analyzing tabs...</p>';
-  
-  const groups = await getTabGroups();
-  
-  if (groups.length === 0) {
-    container.innerHTML = '<p class="empty">No tabs saved yet.</p>';
-    return;
-  }
-
-  const keywordGroups = groupTabsByClustering(groups);
-  container.innerHTML = '';
-  
-  for (const [keyword, tabs] of keywordGroups) {
-    const details = document.createElement('details');
-    details.open = true;
-
-    const summary = document.createElement('summary');
-    summary.innerHTML = `
-      <span class="title-text">📁 ${keyword} (${tabs.length})</span>
-      <button type="button" class="restore-all-btn">Restore All</button>
-      <button type="button" class="delete-group-btn">Delete</button>
-    `;
-    
-    summary.querySelector('.restore-all-btn')?.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      for (const tab of tabs) {
-        if (tab.url) {
-          await browser.tabs.create({ url: tab.url, active: false });
-        }
-      }
-      await deleteTabs(tabs);
-    });
-
-    summary.querySelector('.delete-group-btn')?.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (confirm(`Delete all ${tabs.length} tabs in "${keyword}"?`)) {
-        await deleteTabs(tabs);
-      }
-    });
-    
-    details.appendChild(summary);
-
-    const ul = document.createElement('ul');
-    ul.setAttribute('role', 'list');
-    
-    for (const tab of tabs) {
-      const li = createTabElement(tab, () => deleteTab(tab.groupId, tab.tabIndex));
-      ul.appendChild(li);
+function createSection(
+  label: string,
+  tabs: SavedTab[],
+  onRestore: () => Promise<void>,
+  onDelete: () => void,
+): HTMLDetailsElement {
+  // textContent only: titles and dates may come from web pages or imported files
+  const restoreBtn = el('button', { type: 'button' }, 'Restore All');
+  restoreBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    restoreBtn.disabled = true; // guard against restoring twice
+    try {
+      await onRestore();
+    } finally {
+      restoreBtn.disabled = false;
     }
+  });
 
-    details.appendChild(ul);
-    container.appendChild(details);
-  }
+  const deleteBtn = el('button', { type: 'button' }, 'Delete');
+  deleteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onDelete();
+  });
+
+  const summary = el(
+    'summary',
+    {},
+    el('span', { className: 'title-text' }, `${label} (${tabs.length})`),
+    restoreBtn,
+    deleteBtn,
+  );
+  const ul = el('ul', {}, ...tabs.map(createTabElement));
+  ul.setAttribute('role', 'list');
+
+  return el('details', { open: true }, summary, ul);
 }
+
+function renderTimeline(): HTMLElement[] {
+  return groups.map((group) =>
+    createSection(
+      group.date,
+      group.tabs,
+      () => restoreTabs(group.tabs),
+      () => {
+        if (confirm(`Delete group from ${group.date}?`)) deleteGroup(group.id);
+      },
+    ),
+  );
+}
+
+function renderGrouped(): HTMLElement[] {
+  return [...groupTabsByClustering(groups)].map(([keyword, tabs]) =>
+    createSection(
+      `📁 ${keyword}`,
+      tabs,
+      () => restoreTabs(tabs),
+      () => {
+        if (confirm(`Delete all ${tabs.length} tabs in "${keyword}"?`)) {
+          removeTabs(new Set(tabs.map((t) => t.id)));
+        }
+      },
+    ),
+  );
+}
+
+/** Lets the browser paint before blocking work; rAF never fires in hidden tabs. */
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    if (document.hidden) resolve();
+    else requestAnimationFrame(() => setTimeout(resolve, 0));
+  });
+}
+
+let renderedView: ViewMode | undefined;
+let renderId = 0;
 
 async function render() {
-  currentView === 'timeline' 
-    ? await renderTimeline() 
-    : await renderGrouped();
+  const container = document.getElementById('container');
+  if (!container) return;
+  const id = ++renderId;
+
+  if (groups.length === 0) {
+    container.replaceChildren(el('p', { className: 'empty' }, 'No tabs saved yet.'));
+  } else if (currentView === 'timeline') {
+    container.replaceChildren(...renderTimeline());
+  } else {
+    // Clustering is synchronous; show progress when switching to this view
+    if (renderedView !== 'grouped') {
+      container.replaceChildren(el('p', { className: 'loading' }, 'Analyzing tabs...'));
+      await nextPaint();
+      if (id !== renderId) return; // a newer render took over
+    }
+    container.replaceChildren(...renderGrouped());
+  }
+  renderedView = currentView;
 }
 
 function setView(view: ViewMode) {
@@ -271,102 +233,57 @@ function setView(view: ViewMode) {
   render();
 }
 
-async function restoreGroup(id: number) {
-  const groups = await getTabGroups();
-  const group = groups.find(g => g.id === id);
-  
-  if (group) {
-    for (const tab of group.tabs) {
-      if (tab.url) {
-        await browser.tabs.create({ url: tab.url, active: false });
-      }
-    }
-    await deleteGroup(id);
-  }
-}
-
-async function deleteGroup(id: number) {
-  const groups = await getTabGroups(true);
-  await saveTabGroups(groups.filter(g => g.id !== id));
-  render();
-}
-
-async function deleteTab(groupId: number, tabIndex: number) {
-  const groups = await getTabGroups(true);
-  const group = groups.find(g => g.id === groupId);
-
-  if (group && tabIndex >= 0 && tabIndex < group.tabs.length) {
-    group.tabs.splice(tabIndex, 1);
-    await saveTabGroups(groups);
-    render();
-  }
-}
-
-async function deleteTabs(tabsToDelete: TabWithMeta[]) {
-  const groups = await getTabGroups(true);
-  const toDelete = new Set(
-    tabsToDelete.map(t => `${t.groupId}-${t.tabIndex}`)
-  );
-  
-  for (const group of groups) {
-    group.tabs = group.tabs.filter((_, i) => !toDelete.has(`${group.id}-${i}`));
-  }
-
-  await saveTabGroups(groups);
-  render();
-}
-
-async function exportData() {
-  const groups = await getTabGroups();
+function exportData() {
   const data = {
     tabGroups: groups,
     exportedAt: new Date().toISOString(),
-    version: "1.0"
+    version: '1.0',
   };
 
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `tabdump-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const a = el('a', {
+    href: url,
+    download: `tabdump-backup-${new Date().toISOString().slice(0, 10)}.json`,
+  });
   a.click();
-  URL.revokeObjectURL(url);
+  // Revoking right away can cancel the download in Firefox
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function importData(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
+  input.value = '';
   if (!file) return;
 
-  const reader = new FileReader();
-  reader.onload = async (e) => {
-    try {
-      const result = e.target?.result;
-      if (typeof result !== 'string') {
-        alert("Invalid file");
-        return;
-      }
-      
-      const json = JSON.parse(result);
-      if (!json.tabGroups || !Array.isArray(json.tabGroups)) {
-        alert("Invalid file format");
-        return;
-      }
-      
-      const groups = await getTabGroups(true);
-      await saveTabGroups([...json.tabGroups, ...groups]);
-      render();
-      alert(`Imported ${json.tabGroups.length} group(s)`);
-    } catch (error) {
-      console.error('Import failed:', error);
-      alert("Failed to import file");
+  try {
+    const json: unknown = JSON.parse(await file.text());
+    const raw = typeof json === 'object' && json !== null && 'tabGroups' in json
+      ? json.tabGroups
+      : undefined;
+    if (!Array.isArray(raw)) {
+      alert('Invalid file format');
+      return;
     }
-  };
-  reader.readAsText(file);
-  input.value = '';
+
+    const imported = normalizeGroups(raw).groups.filter((g) => g.tabs.length > 0);
+    await updateGroups((gs) => [...withFreshIds(imported, gs), ...gs]);
+    alert(`Imported ${imported.length} group(s)`);
+  } catch (error) {
+    console.error('Import failed:', error);
+    alert('Failed to import file');
+  }
 }
 
-render();
+browser.storage.onChanged.addListener(async (changes, area) => {
+  const change = changes[STORAGE_KEY];
+  if (area !== 'local' || !change) return;
+  const { groups: next, changed } = normalizeGroups(change.newValue);
+  // Data without tab ids (written by an older version): migrate and persist
+  groups = changed ? await loadGroups() : next;
+  render();
+});
 
 document.getElementById('timelineBtn')?.addEventListener('click', () => setView('timeline'));
 document.getElementById('groupedBtn')?.addEventListener('click', () => setView('grouped'));
@@ -375,3 +292,8 @@ document.getElementById('importBtn')?.addEventListener('click', () => {
   document.getElementById('fileInput')?.click();
 });
 document.getElementById('fileInput')?.addEventListener('change', importData);
+
+loadGroups()
+  .then((loaded) => { groups = loaded; })
+  .catch((error) => console.error('Failed to load tab groups:', error))
+  .finally(render);
