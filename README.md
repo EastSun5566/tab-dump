@@ -6,8 +6,9 @@
 
 - One-click save and close all tabs in the current window
 - Automatic grouping by time or keywords
-- Click any link to reopen tabs
+- Click a link to reopen that tab (it leaves the list); Ctrl/⌘-click opens a copy and keeps it
 - Restore entire groups with one click
+- Optional "Keep tabs alive": dumped tabs wait in a minimized window and come back without reloading
 - Export/Import backups
 
 ## Installation
