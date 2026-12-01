@@ -220,6 +220,23 @@
       input[type="file"] {
         display: none;
       }
+
+      nav .keep-alive {
+        display: inline-flex;
+        align-items: center;
+        margin-right: 1em;
+        color: var(--cdark);
+        font-size: 90%;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      nav .keep-alive input {
+        margin: 0 .4em 0 0;
+        padding: 0;
+        accent-color: var(--clink);
+        cursor: pointer;
+      }
       
       p.empty {
         text-align: center;
@@ -255,6 +272,9 @@
       <button id="timelineBtn" type="button" class="view-toggle active">Timeline</button>
       <button id="groupedBtn" type="button" class="view-toggle">Grouped</button>
       <span class="spacer"></span>
+      <label class="keep-alive" title="Dumped tabs move to a minimized window and restore without reloading">
+        <input type="checkbox" id="keepAliveToggle"> Keep tabs alive
+      </label>
       <button id="exportBtn" type="button">Export</button>
       <button id="importBtn" type="button">Import</button>
       <input type="file" id="fileInput" accept=".json">

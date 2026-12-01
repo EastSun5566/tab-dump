@@ -1,11 +1,16 @@
 import { browser } from 'wxt/browser';
 import { clusterTabs } from './utils/clustering';
+import { closeLiveTabs, getStashWindowId, takeLiveTab } from '@/utils/stash';
 import {
+  getSettings,
   loadGroups,
   normalizeGroups,
+  setSettings,
+  SETTINGS_KEY,
   STORAGE_KEY,
   updateGroups,
   withFreshIds,
+  withoutLiveTabs,
   type SavedTab,
   type TabGroup,
 } from '@/utils/storage';
@@ -41,31 +46,52 @@ async function mutate(update: (groups: TabGroup[]) => TabGroup[]) {
   }
 }
 
-function removeTabs(ids: Set<string>) {
+/** Removes entries from the list only; their tabs are back in a window. */
+function forgetTabs(ids: Set<string>) {
   return mutate((gs) =>
     gs.map((g) => ({ ...g, tabs: g.tabs.filter((t) => !ids.has(t.id)) })),
   );
 }
 
-function deleteGroup(id: number) {
-  return mutate((gs) => gs.filter((g) => g.id !== id));
+/** Deletes entries, closing their live tabs in the stash window too. */
+async function deleteTabs(tabs: SavedTab[]) {
+  await closeLiveTabs(tabs);
+  await forgetTabs(new Set(tabs.map((t) => t.id)));
+}
+
+async function deleteGroup(group: TabGroup) {
+  await closeLiveTabs(group.tabs);
+  await mutate((gs) => gs.filter((g) => g.id !== group.id));
 }
 
 /**
- * Reopens tabs and removes the ones that opened. A tab that fails (e.g. an
- * `about:` page in Firefox) stays saved instead of aborting the rest.
+ * Brings tabs back into this window and removes them from the list. A tab
+ * still alive in the stash window is moved back (no reload); otherwise its URL
+ * is opened. A tab that fails (e.g. an `about:` page in Firefox) stays saved
+ * instead of aborting the rest.
  */
-async function restoreTabs(tabs: SavedTab[]) {
+async function restoreTabs(tabs: SavedTab[], { activate = false } = {}) {
   const done = new Set<string>();
   let failed = 0;
+  const [currentWindow, stashWindowId] = await Promise.all([
+    browser.windows.getCurrent(),
+    getStashWindowId(),
+  ]);
 
   for (const tab of tabs) {
+    if (
+      currentWindow.id !== undefined &&
+      (await takeLiveTab(tab, currentWindow.id, stashWindowId, activate))
+    ) {
+      done.add(tab.id);
+      continue;
+    }
     if (!tab.url) {
       done.add(tab.id);
       continue;
     }
     try {
-      await browser.tabs.create({ url: tab.url, active: false });
+      await browser.tabs.create({ url: tab.url, active: activate });
       done.add(tab.id);
     } catch (error) {
       console.warn(`Failed to restore ${tab.url}:`, error);
@@ -73,7 +99,7 @@ async function restoreTabs(tabs: SavedTab[]) {
     }
   }
 
-  await removeTabs(done);
+  await forgetTabs(done);
   if (failed > 0) {
     alert(`${failed} tab(s) couldn't be reopened by the browser and were kept in the list.`);
   }
@@ -116,15 +142,16 @@ function createTabElement(tab: SavedTab): HTMLLIElement {
 
   const a = el('a', { href: tab.url || '#' }, tab.title || 'Untitled');
   a.addEventListener('click', (e) => {
+    // Ctrl/⌘/Shift-click (and middle click, which fires no `click`): the
+    // browser opens a copy and the entry stays in the list
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    if (tab.url) {
-      window.open(tab.url, '_blank', 'noopener,noreferrer');
-    }
+    restoreTabs([tab], { activate: true });
   });
 
   const btn = el('button', { type: 'button' }, '✕');
   btn.setAttribute('aria-label', 'Delete tab');
-  btn.addEventListener('click', () => removeTabs(new Set([tab.id])));
+  btn.addEventListener('click', () => deleteTabs([tab]));
 
   return el('li', {}, img, a, btn);
 }
@@ -173,7 +200,7 @@ function renderTimeline(): HTMLElement[] {
       group.tabs,
       () => restoreTabs(group.tabs),
       () => {
-        if (confirm(`Delete group from ${group.date}?`)) deleteGroup(group.id);
+        if (confirm(`Delete group from ${group.date}?`)) deleteGroup(group);
       },
     ),
   );
@@ -187,7 +214,7 @@ function renderGrouped(): HTMLElement[] {
       () => restoreTabs(tabs),
       () => {
         if (confirm(`Delete all ${tabs.length} tabs in "${keyword}"?`)) {
-          removeTabs(new Set(tabs.map((t) => t.id)));
+          deleteTabs(tabs);
         }
       },
     ),
@@ -262,7 +289,7 @@ function setView(view: ViewMode) {
 
 function exportData() {
   const data = {
-    tabGroups: groups,
+    tabGroups: withoutLiveTabs(groups),
     exportedAt: new Date().toISOString(),
     version: '1.0',
   };
@@ -303,9 +330,26 @@ async function importData(event: Event) {
   }
 }
 
+const keepAliveToggle = document.getElementById('keepAliveToggle') as HTMLInputElement | null;
+
+async function syncKeepAliveToggle() {
+  if (keepAliveToggle) keepAliveToggle.checked = (await getSettings()).keepTabsAlive;
+}
+
+keepAliveToggle?.addEventListener('change', () => {
+  setSettings({ keepTabsAlive: keepAliveToggle.checked }).catch((error) => {
+    console.error('Failed to save settings:', error);
+    alert('Failed to save settings. Please try again.');
+    syncKeepAliveToggle();
+  });
+});
+
 browser.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local') return;
+  if (changes[SETTINGS_KEY]) syncKeepAliveToggle();
+
   const change = changes[STORAGE_KEY];
-  if (area !== 'local' || !change) return;
+  if (!change) return;
   const { groups: next, changed } = normalizeGroups(change.newValue);
   // Data without tab ids (written by an older version): migrate and persist
   groups = changed ? await loadGroups() : next;
@@ -321,6 +365,7 @@ document.getElementById('importBtn')?.addEventListener('click', () => {
 document.getElementById('fileInput')?.addEventListener('change', importData);
 
 renderFooter();
+syncKeepAliveToggle();
 
 loadGroups()
   .then((loaded) => { groups = loaded; })

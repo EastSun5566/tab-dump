@@ -6,6 +6,11 @@ export interface SavedTab {
   title?: string;
   url?: string;
   favIconUrl?: string;
+  /**
+   * Id of the still-open tab in the stash window ("Keep tabs alive").
+   * Only valid within one browser session; cleared on startup.
+   */
+  liveTabId?: number;
 }
 
 export interface TabGroup {
@@ -15,6 +20,14 @@ export interface TabGroup {
 }
 
 export const STORAGE_KEY = 'tabGroups';
+export const SETTINGS_KEY = 'settings';
+
+export interface Settings {
+  /** Move dumped tabs to a minimized window instead of closing them. */
+  keepTabsAlive: boolean;
+}
+
+const DEFAULT_SETTINGS: Settings = { keepTabsAlive: false };
 
 /** Empty tabs: nothing worth keeping, and Firefox refuses to reopen `about:` pages. */
 const NEW_TAB_URLS = new Set([
@@ -73,6 +86,7 @@ export function normalizeGroups(raw: unknown): { groups: TabGroup[]; changed: bo
         title: optionalString(tab.title),
         url: optionalString(tab.url),
         favIconUrl: optionalString(tab.favIconUrl),
+        ...(typeof tab.liveTabId === 'number' ? { liveTabId: tab.liveTabId } : {}),
       });
     }
 
@@ -91,14 +105,43 @@ export function nextGroupId(existing: TabGroup[]): number {
   return Math.max(Date.now(), ...existing.map((g) => g.id + 1));
 }
 
-/** Give imported groups new ids so importing the same backup twice can't collide. */
+function withoutLiveTab({ liveTabId: _, ...tab }: SavedTab): SavedTab {
+  return tab;
+}
+
+/**
+ * Give imported groups new ids so importing the same backup twice can't collide.
+ * Live tab ids are dropped: they would point at unrelated tabs.
+ */
 export function withFreshIds(imported: TabGroup[], existing: TabGroup[]): TabGroup[] {
   let id = nextGroupId(existing);
   return imported.map((group) => ({
     ...group,
     id: id++,
-    tabs: group.tabs.map((tab) => ({ ...tab, id: crypto.randomUUID() })),
+    tabs: group.tabs.map((tab) => ({ ...withoutLiveTab(tab), id: crypto.randomUUID() })),
   }));
+}
+
+/**
+ * Drops every live tab id: for backup files, and after a browser restart
+ * renumbered all tabs. Live ids only mean something within one session.
+ */
+export function withoutLiveTabs(groups: TabGroup[]): TabGroup[] {
+  return groups.map((group) => ({ ...group, tabs: group.tabs.map(withoutLiveTab) }));
+}
+
+export async function getSettings(): Promise<Settings> {
+  const result = await browser.storage.local.get(SETTINGS_KEY);
+  const stored = result[SETTINGS_KEY];
+  return {
+    keepTabsAlive: isRecord(stored) && typeof stored.keepTabsAlive === 'boolean'
+      ? stored.keepTabsAlive
+      : DEFAULT_SETTINGS.keepTabsAlive,
+  };
+}
+
+export async function setSettings(settings: Settings): Promise<void> {
+  await browser.storage.local.set({ [SETTINGS_KEY]: settings });
 }
 
 /** Reads all groups, persisting the migration if older data lacked tab ids. */
