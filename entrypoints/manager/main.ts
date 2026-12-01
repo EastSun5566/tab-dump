@@ -53,10 +53,27 @@ function forgetTabs(ids: Set<string>) {
   );
 }
 
+/** Entries being restored or deleted; a double click must not handle them twice. */
+const busy = new Set<string>();
+
+/** Runs `action` on the tabs that aren't already being handled. */
+async function exclusively(tabs: SavedTab[], action: (tabs: SavedTab[]) => Promise<void>) {
+  const free = tabs.filter((t) => !busy.has(t.id));
+  if (free.length === 0) return;
+  free.forEach((t) => busy.add(t.id));
+  try {
+    await action(free);
+  } finally {
+    free.forEach((t) => busy.delete(t.id));
+  }
+}
+
 /** Deletes entries, closing their live tabs in the stash window too. */
-async function deleteTabs(tabs: SavedTab[]) {
-  await closeLiveTabs(tabs);
-  await forgetTabs(new Set(tabs.map((t) => t.id)));
+function deleteTabs(tabs: SavedTab[]) {
+  return exclusively(tabs, async (free) => {
+    await closeLiveTabs(free);
+    await forgetTabs(new Set(free.map((t) => t.id)));
+  });
 }
 
 async function deleteGroup(group: TabGroup) {
@@ -70,7 +87,11 @@ async function deleteGroup(group: TabGroup) {
  * is opened. A tab that fails (e.g. an `about:` page in Firefox) stays saved
  * instead of aborting the rest.
  */
-async function restoreTabs(tabs: SavedTab[], { activate = false } = {}) {
+function restoreTabs(tabs: SavedTab[], { activate = false } = {}) {
+  return exclusively(tabs, (free) => reopen(free, activate));
+}
+
+async function reopen(tabs: SavedTab[], activate: boolean) {
   const done = new Set<string>();
   let failed = 0;
   const [currentWindow, stashWindowId] = await Promise.all([
@@ -143,8 +164,9 @@ function createTabElement(tab: SavedTab): HTMLLIElement {
   const a = el('a', { href: tab.url || '#' }, tab.title || 'Untitled');
   a.addEventListener('click', (e) => {
     // Ctrl/⌘/Shift-click (and middle click, which fires no `click`): the
-    // browser opens a copy and the entry stays in the list
-    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    // browser opens a copy and the entry stays in the list. Not Alt: Chrome
+    // downloads the link on Alt-click.
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     restoreTabs([tab], { activate: true });
   });
