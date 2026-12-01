@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    name: Submit to ${{ matrix.browser }}
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chrome
+            zip-script: zip
+          - browser: firefox
+            zip-script: zip:firefox
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Check release version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [[ "$GITHUB_EVENT_NAME" == release && "$RELEASE_TAG" != "v$version" ]]; then
+            echo "Release tag $RELEASE_TAG must match package.json version v$version."
+            exit 1
+          fi
+          echo "ZIP_PREFIX=.output/tab-dump-$version" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Zip extension
+        run: pnpm run ${{ matrix.zip-script }}
+
+      - name: Submit to Chrome Web Store
+        if: matrix.browser == 'chrome'
+        run: pnpm wxt submit --chrome-zip "${ZIP_PREFIX}-chrome.zip"
+        env:
+          CHROME_API_VERSION: v2
+          CHROME_PUBLISHER_ID: 8f0b121d-6038-4aae-8f5b-3a10201b98cc
+          CHROME_EXTENSION_ID: ojkcnaiakclmkagelihjlcalnndicplk
+          CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL: ${{ secrets.CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL }}
+          CHROME_SERVICE_ACCOUNT_PRIVATE_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_PRIVATE_KEY }}
+
+      - name: Submit to Firefox Add-ons
+        if: matrix.browser == 'firefox'
+        run: |
+          pnpm wxt submit \
+            --firefox-zip "${ZIP_PREFIX}-firefox.zip" \
+            --firefox-sources-zip "${ZIP_PREFIX}-sources.zip"
+        env:
+          FIREFOX_EXTENSION_ID: tabdump@eastsun.me
+          FIREFOX_COMPATIBILITY: firefox
+          FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+          FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
