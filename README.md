@@ -2,6 +2,10 @@
 
 > 🥟 Dump all your tabs that you'll never read again
 
+[![Chrome Web Store version][chrome-badge]][chrome-store]
+[![Firefox Add-ons version][firefox-badge]][firefox-store]
+[![Latest GitHub release][release-badge]][releases]
+
 ## Features
 
 - One-click save and close all tabs in the current window
@@ -11,37 +15,21 @@
 - Optional "Keep tabs alive": dumped tabs wait in a minimized window and come back without reloading
 - Export/Import backups
 
-## Installation
+## Install
 
-### Chrome Web Store
+Install from the [Chrome Web Store][chrome-store] or [Firefox Add-ons][firefox-store].
 
-<https://chromewebstore.google.com/detail/ojkcnaiakclmkagelihjlcalnndicplk>
+To try a build from [GitHub Releases][releases], download the ZIP for your browser.
 
-### Firefox Add-ons
-
-<https://addons.mozilla.org/addon/tabdump/>
-
-### Manual Installation
-
-#### Chrome
-
-1. Download the latest release
-2. Open `chrome://extensions/`
-3. Enable "Developer mode"
-4. Click "Load unpacked"
-5. Select the extracted folder
-
-#### Firefox
-
-1. Download the latest Firefox release
-2. Open `about:debugging#/runtime/this-firefox`
-3. Click "Load Temporary Add-on"
-4. Select the `manifest.json` file
+- **Chrome.** Unzip the file, open `chrome://extensions/`, enable Developer mode, then choose **Load unpacked** and select the folder.
+- **Firefox.** Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, then select the ZIP. Firefox removes it when you restart the browser.
 
 ## Development
 
+Use Node.js 22 or later and pnpm 10.
+
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 
 # Development mode
 pnpm dev              # Chrome
@@ -51,20 +39,14 @@ pnpm dev:firefox      # Firefox
 pnpm build            # Chrome
 pnpm build:firefox    # Firefox
 
-# Package for store
-pnpm zip              # Chrome Web Store
-pnpm zip:firefox      # Firefox AMO (includes source code)
+# Create ZIPs in .output/
+pnpm zip              # Chrome
+pnpm zip:firefox      # Firefox and source archive
 ```
 
-## Releasing to the stores
-
-Publishing a stable GitHub release automatically builds and submits the tagged version to both stores. The tag must match `package.json`, for example `v0.1.1` for version `0.1.1`. The Firefox submission includes its source ZIP. If one store job fails, rerun the failed job in GitHub Actions.
-
-Set these [repository secrets in GitHub Actions](https://github.com/EastSun5566/tab-dump/settings/secrets/actions) before the first automated submission:
-
-- **Chrome Web Store.** Enable the Chrome Web Store API in a Google Cloud project and create a service account in that project. Under **Account** in the Chrome Web Store Developer Dashboard, add the service account email to the publisher. Create a JSON key for that service account in Google Cloud. Set `CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL` to `client_email` and `CHROME_SERVICE_ACCOUNT_PRIVATE_KEY` to `private_key` from the JSON. Use the full PEM key with actual line breaks. [Chrome setup guide](https://developer.chrome.com/docs/webstore/service-accounts)
-- **Firefox Add-ons.** Sign in to [AMO API credentials](https://addons.mozilla.org/developers/addon/api/key/) with an account that can update TabDump. Set `FIREFOX_JWT_ISSUER` to the JWT issuer and `FIREFOX_JWT_SECRET` to the JWT secret shown there.
-
-Run the Release workflow manually from the default branch to verify both sets of credentials without uploading packages.
-
-To reproduce the Firefox submission from its source ZIP, extract it, use Node.js 22 or later and pnpm 10, then run `pnpm install --frozen-lockfile` followed by `pnpm zip:firefox`. The extension ZIP will be in `.output/`.
+[chrome-badge]: https://img.shields.io/chrome-web-store/v/ojkcnaiakclmkagelihjlcalnndicplk?label=Chrome%20Web%20Store&logo=googlechrome
+[firefox-badge]: https://img.shields.io/amo/v/tabdump?label=Firefox%20Add-ons&logo=firefoxbrowser
+[release-badge]: https://img.shields.io/github/v/release/EastSun5566/tab-dump?label=GitHub%20Release&logo=github
+[chrome-store]: https://chromewebstore.google.com/detail/ojkcnaiakclmkagelihjlcalnndicplk
+[firefox-store]: https://addons.mozilla.org/addon/tabdump/
+[releases]: https://github.com/EastSun5566/tab-dump/releases/latest
