@@ -15,6 +15,12 @@
 - Optional "Keep tabs alive": dumped tabs wait in a minimized window and come back without reloading
 - Export/Import backups
 
+## Screenshots
+
+![Timeline view showing two saved sessions and their Restore All controls](docs/screenshots/timeline.png)
+
+![Grouped view showing the same saved tabs organized by topic](docs/screenshots/grouped.png)
+
 ## Install
 
 Install from the [Chrome Web Store][chrome-store] or [Firefox Add-ons][firefox-store].
